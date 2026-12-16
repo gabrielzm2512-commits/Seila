@@ -1,0 +1,2100 @@
+-- DEAD RAILS | PREMIUM
+-- local script para executor (Delta PC / mobile)
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UIS = game:GetService("UserInputService")
+local Workspace = game:GetService("Workspace")
+local TeleportService = game:GetService("TeleportService")
+local HttpService = game:GetService("HttpService")
+
+local LP = Players.LocalPlayer
+
+local VirtualUser
+pcall(function()
+	VirtualUser = game:GetService("VirtualUser")
+end)
+
+local VIM
+pcall(function()
+	VIM = game:GetService("VirtualInputManager")
+end)
+
+local RAY_EXCLUDE
+do
+	local ok, v = pcall(function()
+		return Enum.RaycastFilterType.Exclude
+	end)
+	if ok then
+		RAY_EXCLUDE = v
+	else
+		RAY_EXCLUDE = Enum.RaycastFilterType.Blacklist
+	end
+end
+
+-------------------------------------------------------------------------------
+-- CONFIG
+-------------------------------------------------------------------------------
+
+local C = {
+	bg      = Color3.fromRGB(12, 12, 17),
+	panel   = Color3.fromRGB(21, 21, 29),
+	panel2  = Color3.fromRGB(34, 34, 46),
+	accent  = Color3.fromRGB(255, 56, 56),
+	accent2 = Color3.fromRGB(255, 145, 45),
+	text    = Color3.fromRGB(240, 240, 248),
+	sub     = Color3.fromRGB(150, 150, 168),
+	green   = Color3.fromRGB(64, 220, 130),
+	yellow  = Color3.fromRGB(255, 208, 70),
+	purple  = Color3.fromRGB(170, 100, 255),
+}
+
+local State = {
+	aimbot = false,
+	autoShoot = false,
+	aimFov = 220,
+	aimSmooth = 0.28,
+	aimPartIdx = 1,
+	aimPred = 0.10,
+	wallCheck = false,
+	tZombie = true,
+	tWolf = true,
+	tNpc = true,
+	tPlayer = false,
+
+	espZombie = false,
+	espWolf = false,
+	espNpc = false,
+	espPlayer = false,
+	espBond = false,
+	espNames = true,
+
+	camFov = 70,
+
+	speed = 16,
+	jump = 50,
+	infJump = false,
+	fly = false,
+	flySpeed = 110,
+	noclip = false,
+	antiHit = false,
+	antiAfk = false,
+	autoHeal = false,
+
+	autoBond = false,
+	autoItem = false,
+	autoPrompt = false,
+	autoAttack = false,
+	autoRadius = 250,
+}
+
+-------------------------------------------------------------------------------
+-- HELPERS
+-------------------------------------------------------------------------------
+
+local function getChar()
+	return LP.Character
+end
+
+local function getRoot()
+	local c = LP.Character
+	if not c then
+		return nil
+	end
+	local r = c:FindFirstChild("HumanoidRootPart")
+	if r and r:IsA("BasePart") then
+		return r
+	end
+	r = c.PrimaryPart
+	if r and r:IsA("BasePart") then
+		return r
+	end
+	return nil
+end
+
+local function getHum()
+	local c = LP.Character
+	if not c then
+		return nil
+	end
+	return c:FindFirstChildOfClass("Humanoid")
+end
+
+local function setStatus(txt)
+	if _G.__DR_STATUS_LABEL then
+		_G.__DR_STATUS_LABEL.Text = tostring(txt)
+	end
+end
+
+local function matchWords(name, words)
+	for i = 1, #words do
+		if string.find(name, words[i], 1, true) then
+			return true
+		end
+	end
+	return false
+end
+
+local ZOMBIE_WORDS = {"zombie", "zumbi", "infected", "undead", "walker", "ghoul", "corpse", "rotting"}
+local WOLF_WORDS = {"werewolf", "wolf", "lobisomem", "lycan", "mutant", "brute", "beast"}
+local BOND_WORDS = {"bond", "money", "cash", "dollar", "bill", "banknote", "dinheiro"}
+local ITEM_WORDS = {"loot", "item", "pickup", "chest", "crate", "supply", "medkit", "bandage", "ammo", "fuel", "coal", "scrap", "coin", "gold"}
+
+local function resolvePart(model, idx)
+	local names
+	if idx == 1 then
+		names = {"Head"}
+	elseif idx == 2 then
+		names = {"UpperTorso", "Torso", "HumanoidRootPart"}
+	else
+		names = {"HumanoidRootPart", "LowerTorso", "Torso"}
+	end
+	for i = 1, #names do
+		local p = model:FindFirstChild(names[i])
+		if p and p:IsA("BasePart") then
+			return p
+		end
+	end
+	local fb = model:FindFirstChild("Head") or model.PrimaryPart
+	if fb and fb:IsA("BasePart") then
+		return fb
+	end
+	return nil
+end
+
+-------------------------------------------------------------------------------
+-- ENTIDADES
+-------------------------------------------------------------------------------
+
+local Entities = {}
+
+local function collectHumanoids()
+	local out = {}
+	local queue = {}
+	local count = 0
+	for _, c in ipairs(Workspace:GetChildren()) do
+		if (c:IsA("Model") or c:IsA("Folder")) and c ~= LP.Character then
+			count = count + 1
+			queue[count] = {c, 1}
+		end
+	end
+	local i = 1
+	while i <= count do
+		local item = queue[i]
+		i = i + 1
+		local inst = item[1]
+		local depth = item[2]
+		if inst:IsA("Model") then
+			local hum = inst:FindFirstChildOfClass("Humanoid")
+			if hum then
+				out[#out + 1] = {model = inst, hum = hum}
+			elseif depth < 3 then
+				for _, ch in ipairs(inst:GetChildren()) do
+					if ch:IsA("Model") or ch:IsA("Folder") then
+						count = count + 1
+						queue[count] = {ch, depth + 1}
+					end
+				end
+			end
+		else
+			if depth < 3 then
+				for _, ch in ipairs(inst:GetChildren()) do
+					if ch:IsA("Model") or ch:IsA("Folder") then
+						count = count + 1
+						queue[count] = {ch, depth + 1}
+					end
+				end
+			end
+		end
+	end
+	return out
+end
+
+local function refreshEntities()
+	local origin = Vector3.new()
+	local root = getRoot()
+	if root then
+		origin = root.Position
+	end
+	local found = {}
+	local list = collectHumanoids()
+	for i = 1, #list do
+		local model = list[i].model
+		local hum = list[i].hum
+		if hum.Health > 0 then
+			local plr = Players:GetPlayerFromCharacter(model)
+			local ok = false
+			local kind = "npc"
+			if plr then
+				if plr ~= LP then
+					ok = true
+					kind = "player"
+				end
+			else
+				ok = true
+				local n = string.lower(model.Name)
+				if matchWords(n, ZOMBIE_WORDS) then
+					kind = "zombie"
+				elseif matchWords(n, WOLF_WORDS) then
+					kind = "wolf"
+				else
+					kind = "npc"
+				end
+			end
+			if ok then
+				local part = resolvePart(model, 1)
+				if part then
+					found[#found + 1] = {
+						model = model,
+						hum = hum,
+						part = part,
+						kind = kind,
+						dist = (part.Position - origin).Magnitude,
+						isPlayer = plr ~= nil,
+					}
+				end
+			end
+		end
+	end
+	table.sort(found, function(a, b)
+		return a.dist < b.dist
+	end)
+	Entities = found
+end
+
+-------------------------------------------------------------------------------
+-- PICKUPS
+-------------------------------------------------------------------------------
+
+local Pickups = {
+	bonds = {},
+	items = {},
+	prompts = {},
+}
+
+local function refreshPickups()
+	local bonds = {}
+	local items = {}
+	local prompts = {}
+	local origin = Vector3.new()
+	local root = getRoot()
+	if root then
+		origin = root.Position
+	end
+	for _, d in ipairs(Workspace:GetDescendants()) do
+		if d:IsA("BasePart") then
+			local n = string.lower(d.Name)
+			if matchWords(n, BOND_WORDS) then
+				if (d.Position - origin).Magnitude <= 1500 then
+					bonds[#bonds + 1] = d
+				end
+			elseif matchWords(n, ITEM_WORDS) then
+				if (d.Position - origin).Magnitude <= 1500 then
+					items[#items + 1] = d
+				end
+			end
+		elseif d:IsA("ProximityPrompt") then
+			local parent = d.Parent
+			if parent and parent:IsA("BasePart") then
+				prompts[#prompts + 1] = d
+			end
+		end
+	end
+	table.sort(bonds, function(a, b)
+		return (a.Position - origin).Magnitude < (b.Position - origin).Magnitude
+	end)
+	table.sort(items, function(a, b)
+		return (a.Position - origin).Magnitude < (b.Position - origin).Magnitude
+	end)
+	Pickups.bonds = bonds
+	Pickups.items = items
+	Pickups.prompts = prompts
+end
+
+-------------------------------------------------------------------------------
+-- ESP
+-------------------------------------------------------------------------------
+
+local espCache = {}
+
+local function makeESP(inst, color)
+	local obj = {}
+
+	local hl = Instance.new("Highlight")
+	hl.FillColor = color
+	hl.FillTransparency = 0.82
+	hl.OutlineColor = color
+	hl.OutlineTransparency = 0
+	hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+	hl.Adornee = inst
+	hl.Parent = inst
+	obj.hl = hl
+
+	local bb = Instance.new("BillboardGui")
+	bb.Size = UDim2.fromOffset(160, 44)
+	bb.StudsOffset = Vector3.new(0, 3, 0)
+	bb.AlwaysOnTop = true
+	bb.MaxDistance = 2000
+	bb.Adornee = inst
+	bb.Parent = inst
+	obj.bb = bb
+
+	local lbl = Instance.new("TextLabel")
+	lbl.BackgroundTransparency = 1
+	lbl.Size = UDim2.new(1, 0, 0, 16)
+	lbl.Font = Enum.Font.GothamBold
+	lbl.TextSize = 12
+	lbl.TextColor3 = color
+	lbl.TextStrokeTransparency = 0.3
+	lbl.Text = ""
+	lbl.Parent = bb
+	obj.label = lbl
+
+	local barBg = Instance.new("Frame")
+	barBg.Size = UDim2.new(0.7, 0, 0, 4)
+	barBg.Position = UDim2.new(0.15, 0, 0, 22)
+	barBg.BackgroundColor3 = Color3.fromRGB(15, 15, 15)
+	barBg.BorderSizePixel = 0
+	barBg.Parent = bb
+	local bbc = Instance.new("UICorner")
+	bbc.CornerRadius = UDim.new(1, 0)
+	bbc.Parent = barBg
+
+	local bar = Instance.new("Frame")
+	bar.Size = UDim2.new(1, 0, 1, 0)
+	bar.BackgroundColor3 = color
+	bar.BorderSizePixel = 0
+	bar.Parent = barBg
+	local bc = Instance.new("UICorner")
+	bc.CornerRadius = UDim.new(1, 0)
+	bc.Parent = bar
+	obj.bar = bar
+
+	espCache[inst] = obj
+	return obj
+end
+
+local function destroyESP(inst)
+	local obj = espCache[inst]
+	if obj then
+		pcall(function()
+			if obj.hl then
+				obj.hl:Destroy()
+			end
+			if obj.bb then
+				obj.bb:Destroy()
+			end
+		end)
+		espCache[inst] = nil
+	end
+end
+
+local function updateESP(active)
+	for inst in pairs(espCache) do
+		if not active[inst] or not inst.Parent then
+			destroyESP(inst)
+		end
+	end
+	for inst, color in pairs(active) do
+		if inst.Parent then
+			local obj = espCache[inst]
+			if not obj then
+				makeESP(inst, color)
+			else
+				obj.hl.OutlineColor = color
+				obj.hl.FillColor = color
+				obj.label.TextColor3 = color
+				obj.bar.BackgroundColor3 = color
+			end
+		end
+	end
+end
+
+local function updateESPLabels()
+	local origin = Vector3.new()
+	local root = getRoot()
+	if root then
+		origin = root.Position
+	end
+	for inst, obj in pairs(espCache) do
+		if inst.Parent then
+			local pos
+			if inst:IsA("BasePart") then
+				pos = inst.Position
+			else
+				local r = inst:FindFirstChild("HumanoidRootPart") or inst.PrimaryPart
+				if r and r:IsA("BasePart") then
+					pos = r.Position
+				end
+			end
+			if pos then
+				local dist = (pos - origin).Magnitude
+				local hum = inst:FindFirstChildOfClass("Humanoid")
+				if hum and hum.MaxHealth > 0 then
+					local pct = math.clamp(hum.Health / hum.MaxHealth, 0, 1)
+					obj.label.Text = string.format("%s  [%dm]  %d%%", inst.Name, math.floor(dist), math.floor(pct * 100))
+					obj.bar.Size = UDim2.new(pct, 0, 1, 0)
+				else
+					obj.label.Text = string.format("%s  [%dm]", inst.Name, math.floor(dist))
+				end
+				obj.label.Visible = State.espNames
+				obj.bb.Enabled = State.espNames
+			end
+		end
+	end
+end
+
+local function refreshESP()
+	local active = {}
+	for i = 1, #Entities do
+		local e = Entities[i]
+		local on = false
+		local color = C.accent
+		if e.isPlayer then
+			on = State.espPlayer
+			color = C.yellow
+		elseif e.kind == "zombie" then
+			on = State.espZombie
+			color = C.accent
+		elseif e.kind == "wolf" then
+			on = State.espWolf
+			color = C.purple
+		else
+			on = State.espNpc
+			color = Color3.fromRGB(255, 120, 120)
+		end
+		if on and e.model then
+			active[e.model] = color
+		end
+	end
+	if State.espBond then
+		for i = 1, #Pickups.bonds do
+			if i > 40 then
+				break
+			end
+			local p = Pickups.bonds[i]
+			if p and p.Parent then
+				active[p] = C.green
+			end
+		end
+		for i = 1, #Pickups.items do
+			if i > 20 then
+				break
+			end
+			local p = Pickups.items[i]
+			if p and p.Parent then
+				active[p] = C.green
+			end
+		end
+	end
+	updateESP(active)
+end
+
+-------------------------------------------------------------------------------
+-- AIMBOT
+-------------------------------------------------------------------------------
+
+local function hasLOS(part)
+	local char = LP.Character
+	local cam = Workspace.CurrentCamera
+	if not cam or not char or not part then
+		return true
+	end
+	if not part.Parent then
+		return true
+	end
+	local origin = cam.CFrame.Position
+	local dir = part.Position - origin
+	if dir.Magnitude < 1 then
+		return true
+	end
+	local params = RaycastParams.new()
+	params.FilterType = RAY_EXCLUDE
+	params.FilterDescendantsInstances = {char, part.Parent}
+	params.IgnoreWater = true
+	local result = Workspace:Raycast(origin, dir, params)
+	if not result then
+		return true
+	end
+	if result.Instance and result.Instance:IsDescendantOf(part.Parent) then
+		return true
+	end
+	return false
+end
+
+local function getBestAimTarget()
+	local cam = Workspace.CurrentCamera
+	if not cam then
+		return nil
+	end
+	local vp = cam.ViewportSize
+	local center = Vector2.new(vp.X * 0.5, vp.Y * 0.5)
+	local fov = State.aimFov
+	local best = nil
+	local bestD = nil
+	for i = 1, #Entities do
+		local e = Entities[i]
+		local ok = false
+		if e.isPlayer then
+			ok = State.tPlayer
+		elseif e.kind == "zombie" then
+			ok = State.tZombie
+		elseif e.kind == "wolf" then
+			ok = State.tWolf
+		else
+			ok = State.tNpc
+		end
+		if ok then
+			local part = resolvePart(e.model, State.aimPartIdx)
+			if part and part.Parent then
+				local sp, onScreen = cam:WorldToViewportPoint(part.Position)
+				if onScreen and sp.Z > 0 then
+					local d = (Vector2.new(sp.X, sp.Y) - center).Magnitude
+					if d <= fov and (not bestD or d < bestD) then
+						if (not State.wallCheck) or hasLOS(part) then
+							best = e
+							bestD = d
+							best.part = part
+						end
+					end
+				end
+			end
+		end
+	end
+	return best
+end
+
+local function fireWeapon()
+	local cam = Workspace.CurrentCamera
+	local vp = cam and cam.ViewportSize or Vector2.new(600, 800)
+	local cx = math.floor(vp.X * 0.5)
+	local cy = math.floor(vp.Y * 0.5)
+
+	if type(mousemoveabs) == "function" then
+		pcall(mousemoveabs, cx, cy)
+	end
+
+	if type(mouse1click) == "function" then
+		if pcall(mouse1click) then
+			return true
+		end
+	end
+	if type(mouse1press) == "function" and type(mouse1release) == "function" then
+		if pcall(mouse1press) then
+			task.delay(0.05, function()
+				pcall(mouse1release)
+			end)
+			return true
+		end
+	end
+	if VIM then
+		pcall(function()
+			if VIM.SendMouseMoveEvent then
+				VIM:SendMouseMoveEvent(cx, cy, game)
+			end
+		end)
+		local ok = pcall(function()
+			VIM:SendMouseButtonEvent(cx, cy, 0, true, game, 0)
+		end)
+		if ok then
+			task.delay(0.035, function()
+				pcall(function()
+					VIM:SendMouseButtonEvent(cx, cy, 0, false, game, 0)
+				end)
+			end)
+			return true
+		end
+	end
+	local char = LP.Character
+	local tool = char and char:FindFirstChildOfClass("Tool")
+	if tool then
+		if pcall(function()
+			tool:Activate()
+		end) then
+			return true
+		end
+	end
+	if VirtualUser then
+		if pcall(function()
+			VirtualUser:ClickButton1(Vector2.new(cx, cy))
+		end) then
+			return true
+		end
+	end
+	return false
+end
+
+local function firePrompt(prompt)
+	if not prompt or not prompt.Parent then
+		return
+	end
+	if type(fireproximityprompt) == "function" then
+		pcall(fireproximityprompt, prompt)
+		return
+	end
+	pcall(function()
+		prompt:InputHoldBegin()
+	end)
+	local hold = 0.05
+	pcall(function()
+		if prompt.HoldDuration and prompt.HoldDuration > 0 then
+			hold = prompt.HoldDuration + 0.05
+		end
+	end)
+	task.delay(hold, function()
+		pcall(function()
+			if prompt and prompt.Parent then
+				prompt:InputHoldEnd()
+			end
+		end)
+	end)
+end
+
+local fovCircle = nil
+do
+	if Drawing then
+		local ok, c = pcall(function()
+			return Drawing.new("Circle")
+		end)
+		if ok and c then
+			fovCircle = c
+			fovCircle.Thickness = 2
+			fovCircle.NumSides = 48
+			fovCircle.Color = C.accent
+			fovCircle.Filled = false
+			fovCircle.Transparency = 1
+			fovCircle.Visible = false
+		end
+	end
+end
+
+local lastShot = 0
+
+local function onAimRender(dt)
+	local cam = Workspace.CurrentCamera
+	if not cam then
+		return
+	end
+
+	if fovCircle then
+		local vp = cam.ViewportSize
+		fovCircle.Visible = State.aimbot
+		fovCircle.Position = Vector2.new(vp.X * 0.5, vp.Y * 0.5)
+		fovCircle.Radius = State.aimFov
+	end
+
+	if not State.aimbot then
+		return
+	end
+	if not LP.Character then
+		return
+	end
+
+	local target = getBestAimTarget()
+	if not target or not target.part then
+		return
+	end
+
+	local part = target.part
+	local pos = part.Position
+	if State.aimPred > 0 then
+		local vel
+		pcall(function()
+			vel = part.AssemblyLinearVelocity
+		end)
+		if vel then
+			local dist = (pos - cam.CFrame.Position).Magnitude
+			local scale = math.clamp(dist / 100, 0.2, 3)
+			pos = pos + vel * (State.aimPred * scale)
+		end
+	end
+
+	local origin = cam.CFrame.Position
+	local dir = pos - origin
+	if dir.Magnitude > 0.5 then
+		local desired = CFrame.lookAt(origin, origin + dir)
+		local alpha = math.clamp(State.aimSmooth * dt * 60, 0, 1)
+		local ok = pcall(function()
+			cam.CFrame = cam.CFrame:Lerp(desired, alpha)
+		end)
+		if not ok then
+			pcall(function()
+				cam.CFrame = desired
+			end)
+		end
+	end
+
+	if State.autoShoot then
+		local now = os.clock()
+		if now - lastShot >= 0.12 then
+			lastShot = now
+			fireWeapon()
+		end
+	end
+end
+
+-------------------------------------------------------------------------------
+-- PLAYER / MOVIMENTO
+-------------------------------------------------------------------------------
+
+local flyBV = nil
+local function ensureFlyBV(root)
+	if flyBV and flyBV.Parent == root then
+		return flyBV
+	end
+	if flyBV then
+		pcall(function()
+			flyBV:Destroy()
+		end)
+	end
+	flyBV = Instance.new("BodyVelocity")
+	flyBV.Name = "DR_Fly"
+	flyBV.MaxForce = Vector3.new(9e8, 9e8, 9e8)
+	flyBV.P = 1250
+	flyBV.Velocity = Vector3.new(0, 0, 0)
+	flyBV.Parent = root
+	return flyBV
+end
+
+local noclipSaved = {}
+local function applyNoclip()
+	local char = LP.Character
+	if not char then
+		return
+	end
+	for _, part in ipairs(char:GetDescendants()) do
+		if part:IsA("BasePart") then
+			if noclipSaved[part] == nil then
+				noclipSaved[part] = part.CanCollide
+			end
+			part.CanCollide = false
+		end
+	end
+end
+
+local function restoreNoclip()
+	for part, can in pairs(noclipSaved) do
+		if part and part.Parent then
+			pcall(function()
+				part.CanCollide = can
+			end)
+		end
+	end
+	noclipSaved = {}
+end
+
+local antiHitTimer = 0
+local function handleAntiHit(dt)
+	if not State.antiHit then
+		return
+	end
+	antiHitTimer = antiHitTimer + dt
+	if antiHitTimer < 0.08 then
+		return
+	end
+	antiHitTimer = 0
+	local char = LP.Character
+	if not char then
+		return
+	end
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	if not hum or hum.Health <= 0 then
+		return
+	end
+	pcall(function()
+		hum.PlatformStand = false
+		if hum.Sit then
+			hum.Sit = false
+		end
+	end)
+	pcall(function()
+		hum:SetStateEnabled(Enum.HumanoidStateType.FallingDown, false)
+		hum:SetStateEnabled(Enum.HumanoidStateType.Ragdoll, false)
+		hum:SetStateEnabled(Enum.HumanoidStateType.PlatformStanding, false)
+	end)
+	pcall(function()
+		local st = hum:GetState()
+		if st == Enum.HumanoidStateType.FallingDown or st == Enum.HumanoidStateType.Ragdoll or st == Enum.HumanoidStateType.PlatformStanding then
+			hum:ChangeState(Enum.HumanoidStateType.Running)
+		end
+	end)
+end
+
+-------------------------------------------------------------------------------
+-- AUTO COLETA
+-------------------------------------------------------------------------------
+
+local collectTimer = 0
+local function handleAutoCollect(dt)
+	if not (State.autoBond or State.autoItem or State.autoPrompt) then
+		return
+	end
+	collectTimer = collectTimer - dt
+	if collectTimer > 0 then
+		return
+	end
+	collectTimer = 0.18
+
+	local root = getRoot()
+	if not root then
+		return
+	end
+	local origin = root.Position
+	local radius = State.autoRadius
+
+	local best = nil
+	local bestDist = nil
+	local promptToFire = nil
+
+	if State.autoBond then
+		for i = 1, #Pickups.bonds do
+			local p = Pickups.bonds[i]
+			if p and p.Parent then
+				local d = (p.Position - origin).Magnitude
+				if d <= radius and (not bestDist or d < bestDist) then
+					best = p
+					bestDist = d
+					promptToFire = nil
+				end
+			end
+		end
+	end
+
+	if State.autoItem then
+		for i = 1, #Pickups.items do
+			local p = Pickups.items[i]
+			if p and p.Parent then
+				local d = (p.Position - origin).Magnitude
+				if d <= radius and (not bestDist or d < bestDist) then
+					best = p
+					bestDist = d
+					promptToFire = nil
+				end
+			end
+		end
+	end
+
+	if State.autoPrompt then
+		for i = 1, #Pickups.prompts do
+			local pr = Pickups.prompts[i]
+			local p = pr and pr.Parent
+			if p and p.Parent then
+				local d = (p.Position - origin).Magnitude
+				if d <= radius and (not bestDist or d < bestDist) then
+					best = p
+					bestDist = d
+					promptToFire = pr
+				end
+			end
+		end
+	end
+
+	if best then
+		pcall(function()
+			root.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
+			root.CFrame = CFrame.new(best.Position + Vector3.new(0, 2.5, 0))
+		end)
+		if promptToFire then
+			task.delay(0.05, function()
+				firePrompt(promptToFire)
+			end)
+		end
+	end
+end
+
+local attackTimer = 0
+local function handleAutoAttack(dt)
+	if not State.autoAttack then
+		return
+	end
+	attackTimer = attackTimer - dt
+	if attackTimer > 0 then
+		return
+	end
+	attackTimer = 0.16
+	local root = getRoot()
+	if not root then
+		return
+	end
+	local near = false
+	for i = 1, #Entities do
+		local e = Entities[i]
+		if not e.isPlayer and e.part and e.part.Parent then
+			if (e.part.Position - root.Position).Magnitude <= 16 then
+				near = true
+				break
+			end
+		end
+	end
+	if near then
+		fireWeapon()
+	end
+end
+
+-------------------------------------------------------------------------------
+-- TELEPORTES
+-------------------------------------------------------------------------------
+
+local function tpToPos(pos)
+	local root = getRoot()
+	if not root or not pos then
+		return false
+	end
+	return (pcall(function()
+		root.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
+		root.CFrame = CFrame.new(pos + Vector3.new(0, 3.5, 0))
+	end))
+end
+
+local function findNamedPart(keys, farthest)
+	local best = nil
+	local bestDist = nil
+	local origin = Vector3.new()
+	local root = getRoot()
+	if root then
+		origin = root.Position
+	end
+	for _, d in ipairs(Workspace:GetDescendants()) do
+		if d:IsA("BasePart") then
+			local n = string.lower(d.Name)
+			if matchWords(n, keys) then
+				local dist = (d.Position - origin).Magnitude
+				if (not best) or (farthest and dist > bestDist) or ((not farthest) and dist < bestDist) then
+					best = d
+					bestDist = dist
+				end
+			end
+		end
+	end
+	return best
+end
+
+local function tpTrain()
+	local part = findNamedPart({"train", "locomotive", "trem", "engine"}, false)
+	if part then
+		tpToPos(part.Position)
+		setStatus("TP: trem")
+	else
+		setStatus("Trem nao encontrado")
+	end
+end
+
+local function tpEnd()
+	local part = findNamedPart({"endoftheline", "endline", "final", "finish", "safehouse", "safe zone", "safe_zone", "bunker", "destino", "destination"}, true)
+	if part then
+		tpToPos(part.Position)
+		setStatus("TP: final")
+	else
+		setStatus("Final nao encontrado")
+	end
+end
+
+local function tpNearestEntity()
+	for i = 1, #Entities do
+		local e = Entities[i]
+		if (not e.isPlayer) and e.part and e.part.Parent then
+			tpToPos(e.part.Position)
+			setStatus("TP: " .. e.model.Name)
+			return
+		end
+	end
+	setStatus("Nenhum NPC por perto")
+end
+
+local function tpNearestBond()
+	if #Pickups.bonds == 0 then
+		refreshPickups()
+	end
+	for i = 1, #Pickups.bonds do
+		local p = Pickups.bonds[i]
+		if p and p.Parent then
+			tpToPos(p.Position)
+			setStatus("TP: bond")
+			return
+		end
+	end
+	setStatus("Nenhum bond encontrado")
+end
+
+local function tpNearestPlayer()
+	local origin = Vector3.new()
+	local root = getRoot()
+	if root then
+		origin = root.Position
+	end
+	local best = nil
+	local bestDist = nil
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= LP then
+			local ch = plr.Character
+			local r = ch and ch:FindFirstChild("HumanoidRootPart")
+			if r and r:IsA("BasePart") then
+				local d = (r.Position - origin).Magnitude
+				if not bestDist or d < bestDist then
+					best = r
+					bestDist = d
+				end
+			end
+		end
+	end
+	if best then
+		tpToPos(best.Position)
+		setStatus("TP: jogador")
+	else
+		setStatus("Nenhum jogador encontrado")
+	end
+end
+
+local function bringBonds()
+	if #Pickups.bonds == 0 and #Pickups.items == 0 then
+		refreshPickups()
+	end
+	local root = getRoot()
+	if not root then
+		return
+	end
+	local base = root.Position
+	local count = 0
+
+	local function place(p)
+		if p and p.Parent then
+			count = count + 1
+			if count > 60 then
+				return false
+			end
+			local a = (count % 12) * (math.pi * 2 / 12)
+			pcall(function()
+				p.CFrame = CFrame.new(base + Vector3.new(math.cos(a) * 4, 1, math.sin(a) * 4))
+			end)
+		end
+		return true
+	end
+
+	for i = 1, #Pickups.bonds do
+		if not place(Pickups.bonds[i]) then
+			break
+		end
+	end
+	if count < 60 then
+		for i = 1, #Pickups.items do
+			if not place(Pickups.items[i]) then
+				break
+			end
+		end
+	end
+	setStatus("Puxados: " .. tostring(count))
+end
+
+local function bringEntities()
+	local root = getRoot()
+	if not root then
+		return
+	end
+	local base = root.Position
+	local count = 0
+	for i = 1, #Entities do
+		local e = Entities[i]
+		if (not e.isPlayer) and e.part and e.part.Parent then
+			count = count + 1
+			if count > 24 then
+				break
+			end
+			local a = (count % 12) * (math.pi * 2 / 12)
+			pcall(function()
+				e.part.CFrame = CFrame.new(base + Vector3.new(math.cos(a) * 5, 0, math.sin(a) * 5))
+			end)
+		end
+	end
+	setStatus("Puxados: " .. tostring(count))
+end
+
+local function tpForward()
+	local root = getRoot()
+	if not root then
+		return
+	end
+	local cam = Workspace.CurrentCamera
+	local look = cam and cam.CFrame.LookVector or Vector3.new(0, 0, -1)
+	local flat = Vector3.new(look.X, 0, look.Z)
+	if flat.Magnitude < 0.01 then
+		flat = Vector3.new(0, 0, -1)
+	end
+	flat = flat.Unit
+	tpToPos(root.Position + flat * 500)
+	setStatus("TP: +500 studs")
+end
+
+local function tpUp()
+	local root = getRoot()
+	if not root then
+		return
+	end
+	tpToPos(root.Position + Vector3.new(0, 200, 0))
+	setStatus("TP: +200 studs")
+end
+
+local function rejoin()
+	setStatus("Reconectando...")
+	pcall(function()
+		TeleportService:Teleport(game.PlaceId, LP)
+	end)
+end
+
+local function hopServer()
+	setStatus("Buscando servidores...")
+	local ok, body = pcall(function()
+		return game:HttpGet("https://games.roblox.com/v1/games/" .. tostring(game.PlaceId) .. "/servers/Public?limit=100")
+	end)
+	if not ok or not body then
+		setStatus("Falha ao buscar servidores")
+		return
+	end
+	local ok2, data = pcall(function()
+		return HttpService:JSONDecode(body)
+	end)
+	if not ok2 or not data or not data.data then
+		setStatus("Erro ao ler servidores")
+		return
+	end
+	local list = data.data
+	if #list == 0 then
+		setStatus("Nenhum servidor publico")
+		return
+	end
+	local pick = list[math.random(1, #list)]
+	if pick and pick.id then
+		setStatus("Entrando em outro servidor...")
+		pcall(function()
+			TeleportService:TeleportToPlaceInstance(game.PlaceId, pick.id, LP)
+		end)
+	end
+end
+
+local function copyJobId()
+	local id = tostring(game.JobId)
+	if type(setclipboard) == "function" then
+		pcall(setclipboard, id)
+		setStatus("JobId copiado: " .. id)
+	else
+		setStatus("JobId: " .. id)
+	end
+end
+
+local function killSelf()
+	local hum = getHum()
+	if hum then
+		pcall(function()
+			hum.Health = 0
+		end)
+		setStatus("Respawn...")
+	end
+end
+
+-------------------------------------------------------------------------------
+-- UI
+-------------------------------------------------------------------------------
+
+local function destroyOld()
+	pcall(function()
+		local cg = game:GetService("CoreGui")
+		for _, v in ipairs(cg:GetChildren()) do
+			if v.Name == "ZakaDR_Menu" then
+				v:Destroy()
+			end
+		end
+	end)
+end
+destroyOld()
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "ZakaDR_Menu"
+gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = true
+gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+gui.DisplayOrder = 999999
+
+do
+	local ok = pcall(function()
+		local hui = gethui and gethui()
+		if hui then
+			gui.Parent = hui
+		else
+			gui.Parent = game:GetService("CoreGui")
+		end
+	end)
+	if (not ok) or (not gui.Parent) then
+		gui.Parent = LP:WaitForChild("PlayerGui")
+	end
+	pcall(function()
+		if syn and syn.protect_gui then
+			syn.protect_gui(gui)
+		end
+	end)
+end
+
+local vp0 = (Workspace.CurrentCamera and Workspace.CurrentCamera.ViewportSize) or Vector2.new(600, 800)
+local W = math.clamp(math.floor(vp0.X * 0.78), 330, 540)
+if W > vp0.X - 12 then
+	W = math.max(260, vp0.X - 12)
+end
+local H = math.clamp(math.floor(vp0.Y * 0.6), 340, 500)
+if H > vp0.Y - 40 then
+	H = math.max(260, vp0.Y - 40)
+end
+
+local main = Instance.new("Frame")
+main.Name = "Main"
+main.Size = UDim2.fromOffset(W, H)
+main.Position = UDim2.new(0.5, -W / 2, 0.5, -H / 2)
+main.BackgroundColor3 = C.bg
+main.BackgroundTransparency = 0.03
+main.BorderSizePixel = 0
+main.Parent = gui
+
+local mainCorner = Instance.new("UICorner")
+mainCorner.CornerRadius = UDim.new(0, 12)
+mainCorner.Parent = main
+
+local mainStroke = Instance.new("UIStroke")
+mainStroke.Color = C.accent
+mainStroke.Transparency = 0.45
+mainStroke.Thickness = 1.5
+mainStroke.Parent = main
+
+local titleBar = Instance.new("Frame")
+titleBar.Name = "TitleBar"
+titleBar.Size = UDim2.new(1, 0, 0, 40)
+titleBar.BackgroundTransparency = 1
+titleBar.Parent = main
+
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(0, 220, 0, 40)
+title.Position = UDim2.new(0, 14, 0, 0)
+title.BackgroundTransparency = 1
+title.Text = "DEAD RAILS"
+title.TextColor3 = C.text
+title.Font = Enum.Font.GothamBlack
+title.TextSize = 18
+title.TextXAlignment = Enum.TextXAlignment.Left
+title.Parent = titleBar
+
+local badge = Instance.new("TextLabel")
+badge.Size = UDim2.fromOffset(74, 18)
+badge.Position = UDim2.new(0, 142, 0, 11)
+badge.BackgroundColor3 = C.accent
+badge.Text = "PREMIUM"
+badge.TextColor3 = Color3.fromRGB(255, 255, 255)
+badge.Font = Enum.Font.GothamBold
+badge.TextSize = 10
+badge.Parent = titleBar
+
+local badgeCorner = Instance.new("UICorner")
+badgeCorner.CornerRadius = UDim.new(1, 0)
+badgeCorner.Parent = badge
+
+local minTop = Instance.new("TextButton")
+minTop.Size = UDim2.fromOffset(30, 26)
+minTop.Position = UDim2.new(1, -38, 0, 7)
+minTop.BackgroundColor3 = C.panel
+minTop.BorderSizePixel = 0
+minTop.Text = "-"
+minTop.TextColor3 = C.text
+minTop.Font = Enum.Font.GothamBold
+minTop.TextSize = 18
+minTop.AutoButtonColor = false
+minTop.Parent = titleBar
+
+local minTopCorner = Instance.new("UICorner")
+minTopCorner.CornerRadius = UDim.new(0, 6)
+minTopCorner.Parent = minTop
+
+local line = Instance.new("Frame")
+line.Size = UDim2.new(1, -20, 0, 2)
+line.Position = UDim2.new(0, 10, 0, 40)
+line.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+line.BorderSizePixel = 0
+line.Parent = main
+
+local lineGrad = Instance.new("UIGradient")
+lineGrad.Color = ColorSequence.new({
+	ColorSequenceKeypoint.new(0, C.accent),
+	ColorSequenceKeypoint.new(1, C.accent2),
+})
+lineGrad.Parent = line
+
+local TABS = {
+	{id = "aim", title = "AIMBOT"},
+	{id = "visual", title = "VISUAL"},
+	{id = "player", title = "PLAYER"},
+	{id = "tp", title = "TELEPORT"},
+	{id = "auto", title = "AUTO"},
+	{id = "misc", title = "MISC"},
+}
+
+local tabBar = Instance.new("ScrollingFrame")
+tabBar.Position = UDim2.new(0, 8, 0, 46)
+tabBar.Size = UDim2.new(1, -16, 0, 30)
+tabBar.BackgroundTransparency = 1
+tabBar.BorderSizePixel = 0
+tabBar.ScrollBarThickness = 0
+tabBar.ScrollingDirection = Enum.ScrollingDirection.X
+tabBar.CanvasSize = UDim2.new(0, #TABS * 88, 0, 0)
+tabBar.Parent = main
+
+local tabLayout = Instance.new("UIListLayout")
+tabLayout.FillDirection = Enum.FillDirection.Horizontal
+tabLayout.Padding = UDim.new(0, 4)
+tabLayout.SortOrder = Enum.SortOrder.LayoutOrder
+tabLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+tabLayout.Parent = tabBar
+
+local pageHolder = Instance.new("Frame")
+pageHolder.Position = UDim2.new(0, 10, 0, 82)
+pageHolder.Size = UDim2.new(1, -20, 1, -112)
+pageHolder.BackgroundTransparency = 1
+pageHolder.Parent = main
+
+local pages = {}
+local tabButtons = {}
+
+local function switchTab(id)
+	for tid, page in pairs(pages) do
+		page.Visible = (tid == id)
+	end
+	for tid, btn in pairs(tabButtons) do
+		if tid == id then
+			btn.BackgroundColor3 = C.accent
+			btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+		else
+			btn.BackgroundColor3 = C.panel
+			btn.TextColor3 = C.sub
+		end
+	end
+end
+
+for i = 1, #TABS do
+	local t = TABS[i]
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.fromOffset(84, 28)
+	btn.BackgroundColor3 = C.panel
+	btn.BorderSizePixel = 0
+	btn.Text = t.title
+	btn.TextColor3 = C.sub
+	btn.Font = Enum.Font.GothamBold
+	btn.TextSize = 12
+	btn.AutoButtonColor = false
+	btn.LayoutOrder = i
+	btn.Parent = tabBar
+	local bc = Instance.new("UICorner")
+	bc.CornerRadius = UDim.new(0, 6)
+	bc.Parent = btn
+	btn.MouseButton1Click:Connect(function()
+		switchTab(t.id)
+	end)
+	tabButtons[t.id] = btn
+
+	local page = Instance.new("ScrollingFrame")
+	page.Name = t.id
+	page.Size = UDim2.new(1, 0, 1, 0)
+	page.BackgroundTransparency = 1
+	page.BorderSizePixel = 0
+	page.ScrollBarThickness = 5
+	page.ScrollBarImageColor3 = C.accent
+	page.CanvasSize = UDim2.new(0, 0, 0, 0)
+	page.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	page.Visible = false
+	page.Parent = pageHolder
+
+	local layout = Instance.new("UIListLayout")
+	layout.Padding = UDim.new(0, 6)
+	layout.SortOrder = Enum.SortOrder.LayoutOrder
+	layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	layout.Parent = page
+
+	pages[t.id] = page
+end
+
+local statusLabel = Instance.new("TextLabel")
+statusLabel.Position = UDim2.new(0, 12, 1, -24)
+statusLabel.Size = UDim2.new(1, -24, 0, 18)
+statusLabel.BackgroundTransparency = 1
+statusLabel.Font = Enum.Font.GothamMedium
+statusLabel.TextSize = 11
+statusLabel.TextColor3 = C.sub
+statusLabel.TextXAlignment = Enum.TextXAlignment.Left
+statusLabel.Text = "PRONTO"
+statusLabel.Parent = main
+_G.__DR_STATUS_LABEL = statusLabel
+
+-------------------------------------------------------------------------------
+-- UI ELEMENTS
+-------------------------------------------------------------------------------
+
+local function addRow(page, height)
+	local f = Instance.new("Frame")
+	f.Size = UDim2.new(1, -8, 0, height or 42)
+	f.BackgroundColor3 = C.panel
+	f.BorderSizePixel = 0
+	f.Parent = page
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0, 8)
+	c.Parent = f
+	return f
+end
+
+local function addHeader(page, text)
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = UDim2.new(1, -8, 0, 22)
+	lbl.BackgroundTransparency = 1
+	lbl.Text = text
+	lbl.TextColor3 = C.accent
+	lbl.Font = Enum.Font.GothamBold
+	lbl.TextSize = 12
+	lbl.TextXAlignment = Enum.TextXAlignment.Left
+	lbl.Parent = page
+	return lbl
+end
+
+local function addToggle(page, label, default, callback)
+	local row = addRow(page, 42)
+
+	local lbl = Instance.new("TextLabel")
+	lbl.BackgroundTransparency = 1
+	lbl.Position = UDim2.new(0, 12, 0, 0)
+	lbl.Size = UDim2.new(1, -70, 1, 0)
+	lbl.Text = label
+	lbl.TextColor3 = C.text
+	lbl.Font = Enum.Font.GothamMedium
+	lbl.TextSize = 14
+	lbl.TextXAlignment = Enum.TextXAlignment.Left
+	lbl.Parent = row
+
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.fromOffset(40, 22)
+	btn.Position = UDim2.new(1, -52, 0.5, -11)
+	btn.BackgroundColor3 = C.panel2
+	btn.Text = ""
+	btn.AutoButtonColor = false
+	btn.BorderSizePixel = 0
+	btn.Parent = row
+	local bc = Instance.new("UICorner")
+	bc.CornerRadius = UDim.new(1, 0)
+	bc.Parent = btn
+
+	local knob = Instance.new("Frame")
+	knob.Size = UDim2.fromOffset(16, 16)
+	knob.Position = UDim2.new(0, 3, 0.5, -8)
+	knob.BackgroundColor3 = C.sub
+	knob.BorderSizePixel = 0
+	knob.Parent = btn
+	local kc = Instance.new("UICorner")
+	kc.CornerRadius = UDim.new(1, 0)
+	kc.Parent = knob
+
+	local state = {value = default}
+
+	local function apply()
+		if state.value then
+			btn.BackgroundColor3 = C.accent
+			knob.Position = UDim2.new(1, -19, 0.5, -8)
+			knob.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+		else
+			btn.BackgroundColor3 = C.panel2
+			knob.Position = UDim2.new(0, 3, 0.5, -8)
+			knob.BackgroundColor3 = C.sub
+		end
+	end
+
+	state.set = function(v, silent)
+		state.value = v
+		apply()
+		if (not silent) and callback then
+			pcall(callback, v)
+		end
+	end
+
+	apply()
+
+	btn.MouseButton1Click:Connect(function()
+		state.set(not state.value)
+	end)
+
+	return state
+end
+
+local activeSlider = nil
+
+UIS.InputChanged:Connect(function(input)
+	if activeSlider and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+		activeSlider(input.Position.X)
+	end
+end)
+
+UIS.InputEnded:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		activeSlider = nil
+	end
+end)
+
+local function addSlider(page, label, min, max, default, callback, decimals)
+	local row = addRow(page, 52)
+
+	local lbl = Instance.new("TextLabel")
+	lbl.BackgroundTransparency = 1
+	lbl.Position = UDim2.new(0, 12, 0, 4)
+	lbl.Size = UDim2.new(0.7, 0, 0, 18)
+	lbl.Text = label
+	lbl.TextColor3 = C.text
+	lbl.Font = Enum.Font.GothamMedium
+	lbl.TextSize = 13
+	lbl.TextXAlignment = Enum.TextXAlignment.Left
+	lbl.Parent = row
+
+	local val = Instance.new("TextLabel")
+	val.BackgroundTransparency = 1
+	val.Position = UDim2.new(0.7, 0, 0, 4)
+	val.Size = UDim2.new(0.3, -12, 0, 18)
+	val.Text = tostring(default)
+	val.TextColor3 = C.accent
+	val.Font = Enum.Font.GothamBold
+	val.TextSize = 13
+	val.TextXAlignment = Enum.TextXAlignment.Right
+	val.Parent = row
+
+	local track = Instance.new("Frame")
+	track.Position = UDim2.new(0, 12, 0, 34)
+	track.Size = UDim2.new(1, -24, 0, 6)
+	track.BackgroundColor3 = C.panel2
+	track.BorderSizePixel = 0
+	track.Parent = row
+	local tc = Instance.new("UICorner")
+	tc.CornerRadius = UDim.new(1, 0)
+	tc.Parent = track
+
+	local fill = Instance.new("Frame")
+	fill.Size = UDim2.new(0, 0, 1, 0)
+	fill.BackgroundColor3 = C.accent
+	fill.BorderSizePixel = 0
+	fill.Parent = track
+	local fc = Instance.new("UICorner")
+	fc.CornerRadius = UDim.new(1, 0)
+	fc.Parent = fill
+
+	local knob = Instance.new("Frame")
+	knob.Size = UDim2.fromOffset(14, 14)
+	knob.AnchorPoint = Vector2.new(0.5, 0.5)
+	knob.Position = UDim2.new(0, 0, 0.5, 0)
+	knob.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+	knob.BorderSizePixel = 0
+	knob.ZIndex = 3
+	knob.Parent = track
+	local kc = Instance.new("UICorner")
+	kc.CornerRadius = UDim.new(1, 0)
+	kc.Parent = knob
+
+	local state = {value = default}
+
+	local function apply(v, silent)
+		v = math.clamp(v, min, max)
+		state.value = v
+		local frac = (v - min) / math.max(1e-6, (max - min))
+		fill.Size = UDim2.new(frac, 0, 1, 0)
+		knob.Position = UDim2.new(frac, 0, 0.5, 0)
+		if decimals and decimals > 0 then
+			val.Text = string.format("%." .. tostring(decimals) .. "f", v)
+		else
+			val.Text = tostring(math.floor(v + 0.5))
+		end
+		if (not silent) and callback then
+			pcall(callback, v)
+		end
+	end
+
+	state.set = function(v, silent)
+		apply(v, silent)
+	end
+
+	apply(default, true)
+
+	local function updateFromX(x)
+		local pos = track.AbsolutePosition.X
+		local width = track.AbsoluteSize.X
+		local frac = math.clamp((x - pos) / math.max(1, width), 0, 1)
+		apply(min + (max - min) * frac)
+	end
+
+	track.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			activeSlider = updateFromX
+			updateFromX(input.Position.X)
+		end
+	end)
+
+	return state
+end
+
+local function addButton(page, label, callback)
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.new(1, -8, 0, 40)
+	btn.BackgroundColor3 = C.panel
+	btn.BorderSizePixel = 0
+	btn.Text = label
+	btn.TextColor3 = C.text
+	btn.Font = Enum.Font.GothamBold
+	btn.TextSize = 13
+	btn.AutoButtonColor = false
+	btn.Parent = page
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0, 8)
+	c.Parent = btn
+	btn.MouseEnter:Connect(function()
+		btn.BackgroundColor3 = C.panel2
+	end)
+	btn.MouseLeave:Connect(function()
+		btn.BackgroundColor3 = C.panel
+	end)
+	btn.MouseButton1Click:Connect(function()
+		btn.BackgroundColor3 = C.accent
+		task.delay(0.12, function()
+			if btn.Parent then
+				btn.BackgroundColor3 = C.panel
+			end
+		end)
+		if callback then
+			local ok, err = pcall(callback)
+			if not ok then
+				setStatus("Erro: " .. tostring(err))
+			end
+		end
+	end)
+	return btn
+end
+
+local function addCycle(page, label, options, defaultIndex, callback)
+	local row = addRow(page, 42)
+
+	local lbl = Instance.new("TextLabel")
+	lbl.BackgroundTransparency = 1
+	lbl.Position = UDim2.new(0, 12, 0, 0)
+	lbl.Size = UDim2.new(1, -160, 1, 0)
+	lbl.Text = label
+	lbl.TextColor3 = C.text
+	lbl.Font = Enum.Font.GothamMedium
+	lbl.TextSize = 14
+	lbl.TextXAlignment = Enum.TextXAlignment.Left
+	lbl.Parent = row
+
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.fromOffset(140, 26)
+	btn.Position = UDim2.new(1, -148, 0.5, -13)
+	btn.BackgroundColor3 = C.panel2
+	btn.BorderSizePixel = 0
+	btn.Text = options[defaultIndex]
+	btn.TextColor3 = C.text
+	btn.Font = Enum.Font.GothamBold
+	btn.TextSize = 12
+	btn.AutoButtonColor = false
+	btn.Parent = row
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0, 6)
+	c.Parent = btn
+
+	local idx = defaultIndex
+	btn.MouseButton1Click:Connect(function()
+		idx = idx + 1
+		if idx > #options then
+			idx = 1
+		end
+		btn.Text = options[idx]
+		if callback then
+			pcall(callback, idx)
+		end
+	end)
+
+	return {button = btn, get = function()
+		return idx
+	end}
+end
+
+-------------------------------------------------------------------------------
+-- TABS
+-------------------------------------------------------------------------------
+
+do
+	local p = pages.aim
+	addHeader(p, "MIRA")
+	addToggle(p, "Aimbot", State.aimbot, function(v)
+		State.aimbot = v
+		if not v and fovCircle then
+			fovCircle.Visible = false
+		end
+	end)
+	addToggle(p, "Auto atirar", State.autoShoot, function(v)
+		State.autoShoot = v
+	end)
+	addSlider(p, "FOV da mira", 40, 600, State.aimFov, function(v)
+		State.aimFov = v
+	end)
+	addSlider(p, "Suavidade", 0.05, 1, State.aimSmooth, function(v)
+		State.aimSmooth = v
+	end, 2)
+	addCycle(p, "Parte do corpo", {"Cabeca", "Peito", "Corpo"}, State.aimPartIdx, function(i)
+		State.aimPartIdx = i
+	end)
+	addSlider(p, "Predicao", 0, 1, State.aimPred, function(v)
+		State.aimPred = v
+	end, 2)
+	addToggle(p, "Checar parede", State.wallCheck, function(v)
+		State.wallCheck = v
+	end)
+	addHeader(p, "ALVOS")
+	addToggle(p, "Zumbis", State.tZombie, function(v)
+		State.tZombie = v
+	end)
+	addToggle(p, "Lobisomens", State.tWolf, function(v)
+		State.tWolf = v
+	end)
+	addToggle(p, "Outros NPCs", State.tNpc, function(v)
+		State.tNpc = v
+	end)
+	addToggle(p, "Players", State.tPlayer, function(v)
+		State.tPlayer = v
+	end)
+end
+
+do
+	local p = pages.visual
+	addHeader(p, "ESP")
+	addToggle(p, "ESP Zumbis", State.espZombie, function(v)
+		State.espZombie = v
+		refreshESP()
+	end)
+	addToggle(p, "ESP Lobisomens", State.espWolf, function(v)
+		State.espWolf = v
+		refreshESP()
+	end)
+	addToggle(p, "ESP Outros NPCs", State.espNpc, function(v)
+		State.espNpc = v
+		refreshESP()
+	end)
+	addToggle(p, "ESP Players", State.espPlayer, function(v)
+		State.espPlayer = v
+		refreshESP()
+	end)
+	addToggle(p, "ESP Bonds / Itens", State.espBond, function(v)
+		State.espBond = v
+		if v then
+			refreshPickups()
+		end
+		refreshESP()
+	end)
+	addToggle(p, "Mostrar nome e distancia", State.espNames, function(v)
+		State.espNames = v
+		updateESPLabels()
+	end)
+	addHeader(p, "CAMERA")
+	addSlider(p, "FOV da camera", 60, 120, State.camFov, function(v)
+		State.camFov = v
+		local cam = Workspace.CurrentCamera
+		if cam then
+			pcall(function()
+				cam.FieldOfView = v
+			end)
+		end
+	end)
+end
+
+do
+	local p = pages.player
+	addHeader(p, "MOVIMENTO")
+	addSlider(p, "Velocidade", 16, 400, State.speed, function(v)
+		State.speed = v
+	end)
+	addSlider(p, "Pulo", 50, 500, State.jump, function(v)
+		State.jump = v
+	end)
+	addToggle(p, "Pulo infinito", State.infJump, function(v)
+		State.infJump = v
+	end)
+	addToggle(p, "Voar", State.fly, function(v)
+		State.fly = v
+		if not v and flyBV then
+			pcall(function()
+				flyBV:Destroy()
+			end)
+			flyBV = nil
+		end
+	end)
+	addSlider(p, "Velocidade do voo", 30, 600, State.flySpeed, function(v)
+		State.flySpeed = v
+	end)
+	addToggle(p, "No Clip", State.noclip, function(v)
+		State.noclip = v
+		if not v then
+			restoreNoclip()
+		end
+	end)
+	addHeader(p, "DEFESA")
+	addToggle(p, "Anti Hit (nao cai)", State.antiHit, function(v)
+		State.antiHit = v
+	end)
+	addToggle(p, "Vida infinita (local)", State.autoHeal, function(v)
+		State.autoHeal = v
+	end)
+	addToggle(p, "Anti AFK", State.antiAfk, function(v)
+		State.antiAfk = v
+	end)
+end
+
+do
+	local p = pages.tp
+	addHeader(p, "TELEPORTE RAPIDO")
+	addButton(p, "TP para o Trem", tpTrain)
+	addButton(p, "TP para o Final", tpEnd)
+	addButton(p, "TP para NPC mais proximo", tpNearestEntity)
+	addButton(p, "TP para Bond mais proximo", tpNearestBond)
+	addButton(p, "TP para Jogador mais proximo", tpNearestPlayer)
+	addHeader(p, "PUXAR")
+	addButton(p, "Puxar Bonds/Itens pra mim", bringBonds)
+	addButton(p, "Puxar NPCs pra mim", bringEntities)
+	addButton(p, "TP Avancar 500 studs", tpForward)
+	addButton(p, "TP Subir 200 studs", tpUp)
+end
+
+do
+	local p = pages.auto
+	addHeader(p, "COLETA")
+	addToggle(p, "Auto coletar Bonds", State.autoBond, function(v)
+		State.autoBond = v
+		if v and #Pickups.bonds == 0 then
+			refreshPickups()
+		end
+	end)
+	addToggle(p, "Auto coletar Itens", State.autoItem, function(v)
+		State.autoItem = v
+		if v and #Pickups.items == 0 then
+			refreshPickups()
+		end
+	end)
+	addToggle(p, "Auto interagir (prompt)", State.autoPrompt, function(v)
+		State.autoPrompt = v
+		if v and #Pickups.prompts == 0 then
+			refreshPickups()
+		end
+	end)
+	addSlider(p, "Raio de coleta", 50, 1000, State.autoRadius, function(v)
+		State.autoRadius = v
+	end)
+	addHeader(p, "COMBATE")
+	addToggle(p, "Auto ataque (clique)", State.autoAttack, function(v)
+		State.autoAttack = v
+	end)
+end
+
+do
+	local p = pages.misc
+	addHeader(p, "SERVIDOR")
+	addButton(p, "Rejoin (reconectar)", rejoin)
+	addButton(p, "Servidor aleatorio", hopServer)
+	addButton(p, "Copiar Job ID", copyJobId)
+	addButton(p, "Respawn", killSelf)
+end
+
+switchTab("aim")
+
+-------------------------------------------------------------------------------
+-- MENU ARRASTAR / MINIMIZAR
+-------------------------------------------------------------------------------
+
+local dragging = false
+local dragStart = nil
+local startPos = nil
+
+titleBar.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		dragging = true
+		dragStart = input.Position
+		startPos = main.Position
+		input.Changed:Connect(function()
+			if input.UserInputState == Enum.UserInputState.End then
+				dragging = false
+			end
+		end)
+	end
+end)
+
+UIS.InputChanged:Connect(function(input)
+	if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+		local delta = input.Position - dragStart
+		main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+	end
+end)
+
+local minBtn = Instance.new("TextButton")
+minBtn.Size = UDim2.fromOffset(54, 54)
+minBtn.Position = UDim2.new(0, 12, 0.5, -27)
+minBtn.BackgroundColor3 = C.accent
+minBtn.BorderSizePixel = 0
+minBtn.Text = "DR"
+minBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+minBtn.Font = Enum.Font.GothamBlack
+minBtn.TextSize = 16
+minBtn.Visible = false
+minBtn.Parent = gui
+local mbc = Instance.new("UICorner")
+mbc.CornerRadius = UDim.new(1, 0)
+mbc.Parent = minBtn
+
+minBtn.MouseButton1Click:Connect(function()
+	main.Visible = true
+	minBtn.Visible = false
+end)
+
+minTop.MouseButton1Click:Connect(function()
+	main.Visible = false
+	minBtn.Visible = true
+end)
+
+UIS.InputBegan:Connect(function(input, gp)
+	if gp then
+		return
+	end
+	if input.KeyCode == Enum.KeyCode.RightShift then
+		if main.Visible then
+			main.Visible = false
+			minBtn.Visible = true
+		else
+			main.Visible = true
+			minBtn.Visible = false
+		end
+	end
+end)
+
+-------------------------------------------------------------------------------
+-- PULO INFINITO / ANTI AFK
+-------------------------------------------------------------------------------
+
+UIS.JumpRequest:Connect(function()
+	if State.infJump then
+		local hum = getHum()
+		if hum and hum.Health > 0 then
+			pcall(function()
+				hum:ChangeState(Enum.HumanoidStateType.Jumping)
+			end)
+		end
+	end
+end)
+
+LP.Idled:Connect(function()
+	if State.antiAfk and VirtualUser then
+		pcall(function()
+			VirtualUser:CaptureController()
+			VirtualUser:ClickButton2(Vector2.new(0, 0))
+		end)
+	end
+end)
+
+-------------------------------------------------------------------------------
+-- LOOP PRINCIPAL
+-------------------------------------------------------------------------------
+
+local scanTimer = 0
+local pickTimer = 0
+local applyTimer = 0
+local miscTimer = 0
+
+local function onHeartbeat(dt)
+	scanTimer = scanTimer + dt
+	if scanTimer >= 0.4 then
+		scanTimer = 0
+		pcall(refreshEntities)
+		pcall(refreshESP)
+		pcall(updateESPLabels)
+	end
+
+	if State.espBond or State.autoBond or State.autoItem or State.autoPrompt then
+		pickTimer = pickTimer + dt
+		if pickTimer >= 1.2 then
+			pickTimer = 0
+			pcall(refreshPickups)
+			if State.espBond then
+				pcall(refreshESP)
+			end
+		end
+	end
+
+	applyTimer = applyTimer + dt
+	if applyTimer >= 0.15 then
+		applyTimer = 0
+
+		local hum = getHum()
+		if hum then
+			pcall(function()
+				hum.WalkSpeed = State.speed
+			end)
+			pcall(function()
+				hum.UseJumpPower = true
+				hum.JumpPower = State.jump
+			end)
+		end
+
+		local cam = Workspace.CurrentCamera
+		if cam then
+			if math.abs(cam.FieldOfView - State.camFov) > 0.5 then
+				pcall(function()
+					cam.FieldOfView = State.camFov
+				end)
+			end
+		end
+
+		if State.noclip then
+			pcall(applyNoclip)
+		end
+
+		if State.autoHeal then
+			local h = getHum()
+			if h and h.Health > 0 and h.Health < h.MaxHealth then
+				pcall(function()
+					h.Health = h.MaxHealth
+				end)
+			end
+		end
+	end
+
+	local root = getRoot()
+	if State.fly and root then
+		local bv = ensureFlyBV(root)
+		local hum = getHum()
+		local cam = Workspace.CurrentCamera
+		local dir = hum and hum.MoveDirection or Vector3.new(0, 0, 0)
+		if cam and dir.Magnitude > 0 then
+			bv.Velocity = cam.CFrame.LookVector * State.flySpeed
+		else
+			bv.Velocity = Vector3.new(0, 0, 0)
+		end
+	elseif flyBV and not State.fly then
+		pcall(function()
+			flyBV:Destroy()
+		end)
+		flyBV = nil
+	end
+
+	pcall(handleAntiHit, dt)
+	pcall(handleAutoCollect, dt)
+	pcall(handleAutoAttack, dt)
+end
+
+RunService:BindToRenderStep("DR_AIM", Enum.RenderPriority.Camera.Value + 1, function(dt)
+	pcall(onAimRender, dt)
+end)
+
+RunService.Heartbeat:Connect(function(dt)
+	pcall(onHeartbeat, dt)
+end)
+
+LP.CharacterAdded:Connect(function()
+	task.wait(0.6)
+	pcall(refreshEntities)
+end)
+
+setStatus("PRONTO - Dead Rails Premium")
