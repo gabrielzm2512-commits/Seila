@@ -1,15 +1,3 @@
---=====================================================================
---  STEAL A BRAINROT  ·  GHOST MODE  (v3)
---  ---------------------------------------------------------------
---  1) INVISIVEL ....... personagem 100% invisivel pra todo mundo
---                       (corpo, roupa, nome, ferramenta na mao).
---                       Anda, pula, pega brainrot, bate  normal.
---  2) CABECA PRA BAIXO  corpo gira 180 graus e desce pra debaixo
---                       do chao. Da pra andar assim (troll).
---  3) RESET ............ respawn na hora.
---  Executor: Delta (mobile)  cola e executa.
---=====================================================================
-
 local Players    = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UIS        = game:GetService("UserInputService")
