@@ -1,21 +1,3 @@
---=====================================================================
---  DOWN MODE  ·  "de cabeca pra baixo" sem bugar e sem morrer
---  Roblox mobile  ·  Delta / qualquer executor
---  ---------------------------------------------------------------
---  Como funciona (o ponto importante):
---  a versao antiga girava o HumanoidRootPart (o "centro" fisico do
---  boneco). Isso quebra a fisica: o Humanoid acha que esta caindo,
---  o boneco e arremessado, atravessa o chao e morre.
---
---  Aqui a gente NAO toca no corpo fisico. A gente gira a JUNTA
---  (Motor6D RootJoint / Root), que e a "articulacao" que liga o
---  tronco ao centro. O HumanoidRootPart continua em pe, normal:
---     - anda normal, pula normal, sobe escada normal
---     - camera fica normal (a camera padrao nao gira com o boneco)
---     - nao cai, nao atravessa o chao, nao morre
---  So o desenho do corpo fica de cabeca pra baixo.
---=====================================================================
-
 local Players    = game:GetService("Players")
 local RunService = game:GetService("RunService")
 
